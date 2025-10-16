@@ -1,0 +1,1 @@
+This scaffold includes seed script that inserts your provided WooCommerce DB credentials into the central Config table. For security, update/delete these after first run.

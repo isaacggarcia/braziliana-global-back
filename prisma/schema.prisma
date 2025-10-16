@@ -1,0 +1,923 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "mysql"
+  url      = env("DATABASE_URL")
+}
+
+// Sistema de usuários
+model User {
+  id        Int      @id @default(autoincrement())
+  email     String   @unique
+  password  String
+  name      String?
+  role      String   @default("user") // admin, manager, user
+  isActive  Boolean  @default(true)
+  lastLogin DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+// Configurações do sistema (parametrizadas)
+model Config {
+  id          Int      @id @default(autoincrement())
+  key         String   @unique
+  value       String   @db.LongText
+  description String?
+  category    String   @default("general") // email, api, stripe, openai, general
+  isPublic    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+// Lojas WooCommerce
+model Store {
+  id          Int      @id @default(autoincrement())
+  name        String
+  identifier  String   @unique // BR, US, REDIRECIONAMENTO
+  
+  // WordPress API Configuration (substituindo MySQL direto)
+  wpUrl       String?  // URL do WordPress
+  wpApiKey    String?  // API Key do plugin
+  
+  // DEPRECATED - MySQL direto (manter para migração)
+  dbHost      String?
+  dbName      String?
+  dbUser      String?
+  dbPassword  String?
+  dbPort      Int?     @default(3306)
+  
+  isActive    Boolean  @default(true)
+  lastSync    DateTime?
+  lastSyncedOrderId String? // Último ID de pedido sincronizado (para sync incremental)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  orders              Order[]
+  wooCustomers        WooCustomer[]
+  wooCoupons          WooCoupon[]
+  wooShippingMethods  WooShippingMethod[]
+  wooProductAttributes WooProductAttribute[]
+  wooMedia            WooMedia[]
+  suites              Suite[]
+  suppliers           ProductSupplier[]
+}
+
+// Pedidos importados do WooCommerce
+model Order {
+  id            Int      @id @default(autoincrement())
+  externalId    String   // ID do WooCommerce
+  storeId       Int
+  orderNumber   String?
+  status        String
+  total         Decimal @db.Decimal(10,2)
+  subtotal      Decimal @db.Decimal(10,2)
+  taxTotal      Decimal @db.Decimal(10,2)
+  shippingTotal Decimal @db.Decimal(10,2)
+  currency      String   @default("BRL")
+  
+  // Dados adicionais do pedido
+  type              String?  // order, shop_order, etc
+  parentOrderId     String?  // ID do pedido pai (para reembolsos)
+  orderKey          String?  // Chave única do pedido
+  cartHash          String?  // Hash do carrinho
+  ipAddress         String?  // IP do cliente
+  userAgent         String?  // User agent do cliente
+  customerNote      String?  @db.Text // Nota do cliente
+  
+  // Status de processamento
+  stockReduced      Boolean? @default(false)
+  downloadPermissionGranted Boolean? @default(false)
+  newOrderEmailSent Boolean? @default(false)
+  recordedSales     Boolean? @default(false)
+  pricesIncludeTax  Boolean? @default(false)
+  couponUsagesCounted Boolean? @default(false)
+  
+  // Datas importantes
+  datePaid      DateTime?
+  dateCompleted DateTime?
+  
+  // Dados do cliente
+  customerId       String?  // ID do cliente no WooCommerce
+  customerEmail    String?
+  customerPhone    String?
+  billingFirstName String?
+  billingLastName  String?
+  billingCompany   String?
+  billingAddress1  String?
+  billingAddress2  String?
+  billingCity      String?
+  billingState     String?
+  billingPostcode  String?
+  billingCountry   String?
+  billingEmail     String?
+  billingPhone     String?
+  billingCpf       String?  // CPF de cobrança
+  billingAddress   Json?    // Endereço completo de cobrança
+  
+  shippingFirstName String?
+  shippingLastName  String?
+  shippingCompany   String?
+  shippingAddress1  String?
+  shippingAddress2  String?
+  shippingCity      String?
+  shippingState     String?
+  shippingPostcode  String?
+  shippingCountry   String?
+  shippingCpf      String?  // CPF de entrega
+  shippingAddress  Json?    // Endereço completo de entrega
+  
+  // Dados de pagamento
+  paymentMethod      String?
+  paymentMethodTitle String?
+  transactionId      String?
+  
+  // Valores detalhados
+  discountTotal     Decimal? @db.Decimal(10,2)
+  discountTax       Decimal? @db.Decimal(10,2)
+  shippingTax       Decimal? @db.Decimal(10,2)
+  totalTax          Decimal? @db.Decimal(10,2)
+  
+  // Informações de criação
+  createdVia        String?  // admin, checkout, rest-api, etc
+  woocommerceVersion String? // Versão do WooCommerce
+  
+  // Dados específicos do sistema
+  suite                        String?
+  suiteId                      Int?
+  redirecionamentoId           String?
+  diasAtraso                   Int?
+  totalWeight                  Float?
+  taxPaymentMethod             String?
+  trackingCode                 String?
+  deliveryDate                 DateTime?
+  pickupDate                   DateTime?
+  // Metadados completos consolidados em JSON para otimização
+  extendedMetadata             Json?    // Todos os campos adicionais em JSON
+  rawData       Json?    // Dados brutos do WooCommerce
+  
+  dateCreated   DateTime
+  dateModified  DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  store         Store    @relation(fields: [storeId], references: [id])
+  suiteRef      Suite?   @relation(fields: [suiteId], references: [id])
+  items         OrderItem[]
+  declarations  Declaration[]
+  packslips     Packslip[]
+  financials    OrderFinancial[]
+  packages      Package[]
+  invoices      Invoice[]
+  redirecionamentoFaturas RedirecionamentoFatura[]
+  pickupRequests PickupRequest[]
+  packageLabels PackageLabel[]
+  
+  @@index([externalId, storeId])
+  @@index([status])
+  @@index([dateCreated])
+  @@index([suite])
+  @@index([trackingCode])
+}
+
+// Itens do pedido
+model OrderItem {
+  id          Int     @id @default(autoincrement())
+  orderId     Int
+  externalId  String  // ID do item no WooCommerce
+  productId   String? // ID do produto no WooCommerce
+  variationId String?
+  name        String
+  quantity    Int
+  price       Decimal @db.Decimal(10,2)
+  total       Decimal @db.Decimal(10,2)
+  subtotal    Decimal @db.Decimal(10,2)
+  subtotalTax Decimal? @db.Decimal(10,2)
+  taxTotal    Decimal? @db.Decimal(10,2)
+  
+  // Dados do produto
+  sku         String?
+  weight      Decimal? @db.Decimal(8,3)
+  dimensions  Json?   // length, width, height
+  
+  // Informações detalhadas do produto
+  productType     String?  // simple, variable, grouped, external
+  regularPrice    Decimal? @db.Decimal(10,2)
+  salePrice       Decimal? @db.Decimal(10,2)
+  taxClass        String?  // standard, reduced-rate, zero-rate
+  taxStatus       String?  // taxable, shipping, none
+  
+  // Estoque e gestão
+  stockQuantity   Int?
+  stockStatus     String?  // instock, outofstock, onbackorder
+  manageStock     Boolean? @default(false)
+  backorders      String?  // no, notify, yes
+  
+  // Produto físico/digital
+  virtual         Boolean? @default(false)
+  downloadable    Boolean? @default(false)
+  
+  // Imagens e mídia
+  imageId         String?  // ID da imagem principal
+  galleryImageIds Json?    // Array de IDs das imagens da galeria
+  
+  // Atributos e variações
+  attributes      Json?    // Atributos do produto
+  variationData   Json?    // Dados específicos da variação
+  
+  // Categorias e tags
+  categoryIds     Json?    // IDs das categorias
+  tagIds          Json?    // IDs das tags
+  
+  // Dados de envio
+  shippingClass   String?
+  shippingRequired Boolean? @default(true)
+  
+  // NCM e dados fiscais (específico para Brasil)
+  ncmCode         String?  // Código NCM
+  cfopCode        String?  // Código CFOP
+  icmsRate        Decimal? @db.Decimal(5,2) // Taxa ICMS
+  ipiRate         Decimal? @db.Decimal(5,2) // Taxa IPI
+  pisRate         Decimal? @db.Decimal(5,2) // Taxa PIS
+  cofinsRate      Decimal? @db.Decimal(5,2) // Taxa COFINS
+  
+  // Dados específicos do sistema
+  foto            String?  // URL da foto do produto
+  recebimento     DateTime? // Data de recebimento
+  fornecedor      String?  // Fornecedor
+  fornecedorId    Int?     // ID do fornecedor
+  descricaoCompleta String? @db.Text // Descrição completa
+  statusItem      String?  // Status específico do item
+  
+  // Metadados completos
+  metaData    Json?   // Todos os meta_data do item
+  rawData     Json?   // Dados brutos do produto
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  order       Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  supplier    ProductSupplier? @relation(fields: [fornecedorId], references: [id])
+  
+  @@index([orderId])
+  @@index([productId])
+  @@index([sku])
+  @@index([ncmCode])
+  @@index([fornecedorId])
+}
+
+// Suites do sistema
+model Suite {
+  id          Int      @id @default(autoincrement())
+  numero      String   @unique
+  cliente     String?
+  status      String   @default("ativa")
+  storeId     Int
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  store       Store    @relation(fields: [storeId], references: [id])
+  orders      Order[]
+  customers   WooCustomer[]
+  
+  @@index([numero])
+  @@index([storeId])
+}
+
+// Fornecedores de produtos
+model ProductSupplier {
+  id        Int      @id @default(autoincrement())
+  name      String
+  contact   String?
+  email     String?
+  phone     String?
+  address   String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relações
+  stores    Store[]
+  orderItems OrderItem[]
+
+  @@map("product_suppliers")
+}
+
+// Pontos de coleta
+model PickupPoint {
+  id          Int      @id @default(autoincrement())
+  name        String
+  address     String
+  city        String?
+  state       String?
+  zip         String?
+  country     String   @default("BR")
+  phone       String?
+  email       String?
+  contactName String?
+  isActive    Boolean  @default(true)
+  
+  // Horários de funcionamento
+  workingHours Json?
+  
+  // Coordenadas
+  latitude     Decimal? @db.Decimal(10,8)
+  longitude    Decimal? @db.Decimal(11,8)
+  
+  // Capacidade e limitações
+  maxPackages  Int?
+  maxWeight    Decimal? @db.Decimal(8,3)
+  
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  
+  pickupRequests PickupRequest[]
+}
+
+// Modelos para replicar funcionalidades do plugin WooCommerce Package Redirect
+
+model Package {
+  id                Int      @id @default(autoincrement())
+  orderId           Int
+  trackingCode      String?
+  containerId       Int?
+  weight            Float?
+  dimensions        String?  // JSON com largura, altura, profundidade
+  declarationValue  Float?
+  status            String   @default("pending")
+  
+  // Campos adicionais para integração Correios
+  totalWeight           Float?
+  packagingWidth        Float?
+  packagingHeight       Float?
+  packagingLength       Float?
+  distributionModality  String?  // 33162 (STANDARD) ou 33170 (EXPRESS)
+  taxPaymentMethod      String?  // DDU, DDP, PRC
+  currency              String?  @default("USD")
+  nonNationalizationInstruction String? // RETURNTOORIGIN, TREATASABANDONED
+  freightPaidValue      Float?
+  insurancePaidValue    Float?
+  packageRfidCode       String?
+  labelPdfPath          String?  // Caminho do PDF da etiqueta
+  labelGenerated        Boolean  @default(false)
+  
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  // Relações
+  order             Order    @relation(fields: [orderId], references: [id])
+  container         Container? @relation(fields: [containerId], references: [id])
+  labels            PackageLabel[]
+
+  @@map("packages")
+}
+
+model Container {
+  id           Int      @id @default(autoincrement())
+  unitCode     String?  @unique
+  billId       Int?
+  trackingCodes Json?   // Array de códigos de rastreio
+  weight       Float?
+  status       String   @default("pending")
+  
+  // Campos adicionais para integração Correios
+  dispatchNumber            Int
+  originCountry             String?  @default("US")
+  originOperatorName        String
+  destinationOperatorName   String
+  postalCategoryCode        String   // A, B, C, D
+  serviceSubclassCode       String   // NX (STANDARD), IX (EXPRESS)
+  unitType                  String   // 1 (saco até 30kg), 2 (caixa pallet até 500kg)
+  triageGroup               String?  // 1-5 (grupos de triagem)
+  awb                       String?  // Número AWB
+  labelPdfPath              String?  // Caminho do PDF da etiqueta
+  labelGenerated            Boolean  @default(false)
+  
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relações
+  bill         Bill?    @relation(fields: [billId], references: [id])
+  packages     Package[]
+
+  @@map("containers")
+}
+
+model Bill {
+  id           Int      @id @default(autoincrement())
+  cn38Code     String?  @unique
+  departureId  Int?
+  totalWeight  Float?
+  totalValue   Float?
+  status       String   @default("pending")
+  
+  // Campos adicionais para integração Correios
+  requestId        String?  // ID da requisição assíncrona
+  requestStatus    String?  // Processing, Completed, Error
+  labelPdfPath     String?  // Caminho do PDF da fatura
+  labelGenerated   Boolean  @default(false)
+  
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relações
+  departure    Departure? @relation(fields: [departureId], references: [id])
+  containers   Container[]
+
+  @@map("bills")
+}
+
+model Departure {
+  id           Int      @id @default(autoincrement())
+  flightNumber Int
+  departureDate DateTime
+  destination  String?
+  airline      String?
+  status       String   @default("pending")
+  
+  // Campos adicionais para integração Correios
+  airlineCode           String
+  departureAirportCode  String
+  arrivalDate           DateTime
+  arrivalAirportCode    String
+  confirmed             Boolean  @default(false)
+  
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relações
+  bills        Bill[]
+
+  @@map("departures")
+}
+
+model Invoice {
+  id           Int      @id @default(autoincrement())
+  orderId      Int
+  invoiceNumber String  @unique
+  items        Json     // Array de itens da fatura
+  totalValue   Float
+  attachedImages Json?  // Array de URLs das imagens anexadas
+  status       String   @default("pending")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relações
+  order        Order    @relation(fields: [orderId], references: [id])
+
+  @@map("invoices")
+}
+
+model RedirecionamentoFatura {
+  id              Int      @id @default(autoincrement())
+  orderId         Int?
+  faturaName      String
+  faturaDescription String?
+  faturaValue     Float
+  numeroSuite     String?
+  productId       Int?     // ID do produto WooCommerce criado
+  status          String   @default("Pendente")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  // Relações
+  order           Order?   @relation(fields: [orderId], references: [id])
+
+  @@map("redirecionamento_faturas")
+}
+
+model PackageLabel {
+  id           Int      @id @default(autoincrement())
+  orderId      Int
+  packageId    Int?
+  trackingCode String   @unique
+  fileName     String   // Nome do arquivo PDF armazenado
+  filePath     String   // Caminho completo do arquivo
+  fileSize     Int      // Tamanho do arquivo em bytes
+  status       String   @default("generated") // generated, downloaded, printed
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relações
+  order        Order    @relation(fields: [orderId], references: [id])
+  package      Package? @relation(fields: [packageId], references: [id])
+
+  @@index([trackingCode])
+  @@index([orderId])
+  @@map("package_labels")
+}
+
+// Solicitações de pickup
+model PickupRequest {
+  id            Int      @id @default(autoincrement())
+  orderId       Int?
+  pickupPointId Int?
+  
+  status        String   @default("pending") // pending, scheduled, collected, delivered, cancelled
+  priority      String   @default("normal") // low, normal, high, urgent
+  
+  // Agendamento
+  scheduledDate DateTime?
+  scheduledTime String?
+  
+  // Dados do solicitante
+  requesterName  String?
+  requesterEmail String?
+  requesterPhone String?
+  
+  // Observações
+  notes         String?  @db.Text
+  internalNotes String?  @db.Text
+  
+  // Rastreamento
+  trackingCode  String?
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  order         Order?       @relation(fields: [orderId], references: [id])
+  pickupPoint   PickupPoint? @relation(fields: [pickupPointId], references: [id])
+  
+  @@index([status])
+  @@index([scheduledDate])
+}
+
+// Declarações de conteúdo para alfândega
+model Declaration {
+  id          Int      @id @default(autoincrement())
+  orderId     Int?
+  
+  // Dados do remetente
+  senderName    String
+  senderAddress String
+  senderCity    String
+  senderState   String
+  senderZip     String
+  senderCountry String @default("BR")
+  
+  // Dados do destinatário
+  recipientName    String
+  recipientAddress String
+  recipientCity    String
+  recipientState   String
+  recipientZip     String
+  recipientCountry String
+  
+  // Conteúdo
+  items         Json     // Array de itens com descrição, quantidade, valor, peso
+  totalValue    Decimal  @db.Decimal(10,2)
+  totalWeight   Decimal  @db.Decimal(8,3)
+  currency      String   @default("BRL")
+  
+  // Tipo de envio
+  shippingType  String   // gift, commercial, sample, return
+  purpose       String?  // Finalidade da mercadoria
+  
+  // Documentos
+  invoiceNumber String?
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  order         Order?   @relation(fields: [orderId], references: [id])
+  
+  @@index([orderId])
+}
+
+// Packslips (resumos impressos)
+model Packslip {
+  id        Int      @id @default(autoincrement())
+  orderId   Int?
+  
+  // Dados do PDF
+  filename  String
+  pdfPath   String   // Caminho do arquivo PDF
+  pdfSize   Int      // Tamanho em bytes
+  
+  // Configurações usadas
+  template  String   @default("default")
+  language  String   @default("pt-BR")
+  
+  createdAt DateTime @default(now())
+  
+  order     Order?   @relation(fields: [orderId], references: [id])
+  
+  @@index([orderId])
+}
+
+// Gestão financeira
+model OrderFinancial {
+  id        Int      @id @default(autoincrement())
+  orderId   Int
+  
+  // Custos
+  productCost     Decimal @db.Decimal(10,2) @default(0)
+  shippingCost    Decimal @db.Decimal(10,2) @default(0)
+  packagingCost   Decimal @db.Decimal(10,2) @default(0)
+  handlingCost    Decimal @db.Decimal(10,2) @default(0)
+  customsCost     Decimal @db.Decimal(10,2) @default(0)
+  otherCosts      Decimal @db.Decimal(10,2) @default(0)
+  
+  // Receitas
+  orderTotal      Decimal @db.Decimal(10,2)
+  shippingRevenue Decimal @db.Decimal(10,2) @default(0)
+  taxRevenue      Decimal @db.Decimal(10,2) @default(0)
+  
+  // Cálculos
+  totalCosts      Decimal @db.Decimal(10,2) @default(0)
+  totalRevenue    Decimal @db.Decimal(10,2) @default(0)
+  profit          Decimal @db.Decimal(10,2) @default(0)
+  profitMargin    Decimal @db.Decimal(5,2) @default(0) // Percentual
+  
+  // Moeda
+  currency        String  @default("BRL")
+  
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  
+  order           Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  
+  @@unique([orderId])
+  @@index([profit])
+}
+
+// Categorias de despesas
+model ExpenseCategory {
+  id          Int      @id @default(autoincrement())
+  name        String
+  description String?
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  expenses    Expense[]
+}
+
+// Despesas gerais
+model Expense {
+  id          Int      @id @default(autoincrement())
+  categoryId  Int
+  
+  description String
+  amount      Decimal  @db.Decimal(10,2)
+  currency    String   @default("BRL")
+  date        DateTime
+  
+  // Referências
+  orderId     Int?     // Se relacionada a um pedido específico
+  invoiceNumber String?
+  
+  // Anexos
+  receipt     String?  // Caminho do comprovante
+  
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  category    ExpenseCategory @relation(fields: [categoryId], references: [id])
+  
+  @@index([date])
+  @@index([categoryId])
+}
+
+// Clientes do WooCommerce
+model WooCustomer {
+  id            Int      @id @default(autoincrement())
+  externalId    String   // ID do cliente no WooCommerce
+  storeId       Int
+  
+  // Dados básicos
+  email         String
+  username      String?
+  firstName     String?
+  lastName      String?
+  displayName   String?
+  
+  // Dados de contato
+  phone         String?
+  
+  // Dados específicos do Brasil
+  cpf           String?  // CPF do cliente
+  suite         String?  // Número da suite
+  suiteId       Int?     // ID da suite
+  numeroSuite   String?  // Número da suite alternativo
+  
+  // Endereços
+  billingAddress  Json?  // Endereço de cobrança completo
+  shippingAddress Json?  // Endereço de entrega completo
+  
+  // Status e datas
+  isActive      Boolean  @default(true)
+  dateCreated   DateTime
+  dateModified  DateTime?
+  lastOrderDate DateTime?
+  
+  // Estatísticas
+  ordersCount   Int      @default(0)
+  totalSpent    Decimal  @db.Decimal(10,2) @default(0)
+  
+  // Dados de assinatura
+  subscriptionIds Json?  // IDs de assinaturas
+  registrationData Json? // Dados de registro
+  
+  // Metadados
+  metadata      Json?    // Metadados do cliente
+  rawData       Json?    // Dados brutos do WooCommerce
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  store         Store    @relation(fields: [storeId], references: [id])
+  suiteRef      Suite?   @relation(fields: [suiteId], references: [id])
+  
+  @@unique([externalId, storeId])
+  @@index([email])
+  @@index([storeId])
+  @@index([cpf])
+  @@index([suite])
+}
+
+// Cupons de desconto
+model WooCoupon {
+  id            Int      @id @default(autoincrement())
+  externalId    String   // ID do cupom no WooCommerce
+  storeId       Int
+  
+  // Dados básicos
+  code          String
+  description   String?
+  discountType  String   // percent, fixed_cart, fixed_product
+  amount        Decimal  @db.Decimal(10,2)
+  
+  // Configurações de uso
+  individualUse Boolean  @default(false)
+  productIds    Json?    // IDs dos produtos aplicáveis
+  excludedProductIds Json? // IDs dos produtos excluídos
+  usageLimit    Int?
+  usageLimitPerUser Int?
+  limitUsageToXItems Int?
+  
+  // Valores mínimos/máximos
+  minimumAmount Decimal? @db.Decimal(10,2)
+  maximumAmount Decimal? @db.Decimal(10,2)
+  
+  // Datas de validade
+  dateExpires   DateTime?
+  
+  // Status e estatísticas
+  isActive      Boolean  @default(true)
+  usageCount    Int      @default(0)
+  
+  // Metadados
+  metadata      Json?
+  rawData       Json?
+  
+  dateCreated   DateTime
+  dateModified  DateTime?
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  store         Store    @relation(fields: [storeId], references: [id])
+  
+  @@unique([code, storeId])
+  @@index([storeId])
+  @@index([dateExpires])
+}
+
+// Métodos de envio
+model WooShippingMethod {
+  id            Int      @id @default(autoincrement())
+  externalId    String   // ID do método no WooCommerce
+  storeId       Int
+  
+  // Dados básicos
+  title         String
+  methodId      String   // flat_rate, free_shipping, etc
+  enabled       Boolean  @default(true)
+  
+  // Configurações
+  settings      Json?    // Configurações do método
+  
+  // Zona de envio
+  zoneId        String?
+  zoneName      String?
+  
+  // Metadados
+  metadata      Json?
+  rawData       Json?
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  store         Store    @relation(fields: [storeId], references: [id])
+  
+  @@unique([externalId, storeId])
+  @@index([storeId])
+  @@index([methodId])
+}
+
+// Atributos de produtos
+model WooProductAttribute {
+  id            Int      @id @default(autoincrement())
+  externalId    String   // ID do atributo no WooCommerce
+  storeId       Int
+  
+  // Dados básicos
+  name          String
+  slug          String
+  type          String   @default("select") // select, text, number
+  orderBy       String   @default("menu_order")
+  hasArchives   Boolean  @default(false)
+  
+  // Metadados
+  metadata      Json?
+  rawData       Json?
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  store         Store    @relation(fields: [storeId], references: [id])
+  
+  @@unique([externalId, storeId])
+  @@index([storeId])
+  @@index([slug])
+}
+
+// Imagens e mídia
+model WooMedia {
+  id            Int      @id @default(autoincrement())
+  externalId    String   // ID da mídia no WooCommerce
+  storeId       Int
+  
+  // Dados básicos
+  title         String?
+  filename      String
+  url           String
+  mimeType      String
+  
+  // Dimensões
+  width         Int?
+  height        Int?
+  filesize      Int?
+  
+  // Metadados de imagem
+  altText       String?
+  caption       String?
+  description   String?
+  
+  // Tamanhos disponíveis
+  sizes         Json?    // Diferentes tamanhos da imagem
+  
+  // Dados de upload
+  uploadedTo    String?  // ID do post pai
+  dateCreated   DateTime
+  dateModified  DateTime?
+  
+  // Metadados
+  metadata      Json?
+  rawData       Json?
+  
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  store         Store    @relation(fields: [storeId], references: [id])
+  
+  @@unique([externalId, storeId])
+  @@index([storeId])
+  @@index([mimeType])
+}
+
+// Log de atividades
+model ActivityLog {
+  id          Int      @id @default(autoincrement())
+  userId      Int?
+  action      String   // create, update, delete, import, export
+  entity      String   // order, user, config, etc
+  entityId    String?
+  description String
+  ipAddress   String?
+  userAgent   String?
+  createdAt   DateTime @default(now())
+  
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+}
+
+// Histórico de sincronizações
+model SyncHistory {
+  id           Int      @id @default(autoincrement())
+  type         String   // automatic, manual
+  status       String   // running, completed, failed
+  startTime    DateTime
+  endTime      DateTime?
+  duration     Int?     // Duração em millisegundos
+  errorMessage String?  @db.Text
+  details      Json?    // Detalhes adicionais da sincronização
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  
+  @@index([type])
+  @@index([status])
+  @@index([startTime])
+}
